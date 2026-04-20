@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>WHITWERX Item Tracker</title>
+<style>
+    body {font-family:Arial,sans-serif;margin:0;padding:20px;background:#0a0a0a;color:#0f0;}
+    .header {text-align:center;margin-bottom:25px;}
+    .logo {width:200px;}
+    h1 {color:#0f0;margin:10px 0 5px;font-size:28px;}
+    .stats {text-align:center;margin:10px 0;font-size:18px;}
+    .filter button, .controls button {padding:10px 16px;margin:0 5px;background:#003300;color:#0f0;border:1px solid #0f0;cursor:pointer;border-radius:4px;}
+    .filter button:hover, .controls button:hover {background:#004400;}
+    .form {background:#111;border:1px solid #0f0;padding:20px;margin-bottom:25px;border-radius:6px;}
+    .form input, .form select, .form textarea {padding:10px;margin:5px;width:220px;background:#1a1a1a;color:#0f0;border:1px solid #0f0;border-radius:4px;}
+    .form textarea {width:100%;height:80px;}
+    #photoPreview img {max-width:100px;max-height:100px;border:1px solid #0f0;border-radius:4px;}
+    table {width:100%;border-collapse:collapse;background:#111;}
+    th,td {border:1px solid #0f0;padding:8px;text-align:left;font-size:14px;}
+    th {background:#002200;color:#0f0;cursor:pointer;}
+    th:hover {background:#003300;}
+    tr.due-soon {background:#330000;}
+    .actions button {padding:5px 10px;font-size:12px;margin:2px;}
+    .photo-cell img {max-width:50px;max-height:50px;border:1px solid #0f0;}
+    #search {width:300px;padding:10px;background:#1a1a1a;color:#0f0;border:1px solid #0f0;border-radius:4px;}
+</style>
+</head>
+<body>
+<div class="header">
+    <img src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 400 300%27%3E%3Crect width=%27400%27 height=%27300%27 fill=%27%23333%27/%3E%3Ctext x=%27200%27 y=%27170%27 font-size=%2780%27 fill=%27%230f0%27 text-anchor=%27middle%27%3EWHITWERX%3C/text%3E%3C/svg%3E" alt="WHITWERX" class="logo">
+    <h1>WHITWERX Item Tracker</h1>
+    <div class="stats" id="stats">Total Items: 0</div>
+</div>
+
+<div class="filter">
+    <button onclick="showAll()">All</button>
+    <button onclick="showDue7()">Due 7 Days</button>
+    <button onclick="showDue30()">Due 30 Days</button>
+    <button onclick="showDue90()">Due 90 Days</button>
+    <button onclick="showOverdue()">Overdue</button>
+    <button onclick="loadResources()">Load RESOURCES</button>
+</div>
+
+<input type="text" id="search" placeholder="Search ID or Name..." onkeyup="render()">
+
+<div class="form">
+    <input type="text" id="eqId" placeholder="Equipment ID" required>
+    <input type="text" id="name" placeholder="Name / Description">
+    <select id="status"><option value="">Status</option><option value="Operational">Operational</option><option value="Maintenance">Maintenance</option><option value="Down">Down</option><option value="Cal Expired">Cal Expired</option></select>
+    <select id="maintType"><option value="">Maint Type</option><option value="PMCS">PMCS</option><option value="Calibration">Calibration</option><option value="Repair">Repair</option></select>
+    <input type="date" id="lastCal">
+    <input type="date" id="calDue">
+    <input type="number" id="interval" placeholder="Service Interval (days)" min="1">
+    <input type="text" id="location" placeholder="Location / Section">
+    <input type="text" id="barcode" placeholder="QR / Barcode">
+    <input type="number" id="cost" placeholder="Cost / Value" step="0.01">
+    <input type="number" id="qty" placeholder="Quantity">
+    <input type="text" id="supplier" placeholder="Supplier / Source">
+    <input type="text" id="servicedBy" placeholder="Last Serviced By">
+    <textarea id="notes" placeholder="Special Considerations / Notes"></textarea>
+    <input type="file" id="photo" accept="image/*" onchange="previewPhoto()">
+    <div id="photoPreview"></div>
+    <button onclick="saveItem()">Save Changes</button>
+    <button onclick="clearForm()">Clear</button>
+</div>
+
+<div class="controls">
+    <button onclick="exportCSV()">Export CSV</button>
+    <button onclick="printTable()">Print</button>
+    <button onclick="clearAllData()">Clear All Data</button>
+</div>
+
+<table id="table">
+    <thead>
+        <tr>
+            <th onclick="sortTable(0)">ID</th>
+            <th>Photo</th>
+            <th onclick="sortTable(2)">Name</th>
+            <th onclick="sortTable(3)">Status</th>
+            <th onclick="sortTable(4)">Last Cal</th>
+            <th onclick="sortTable(5)">Cal Due</th>
+            <th onclick="sortTable(6)">Location</th>
+            <th onclick="sortTable(7)">Qty</th>
+            <th>Actions</th>
+        </tr>
+    </thead>
+    <tbody></tbody>
+</table>
+
+<script>
+let items = JSON.parse(localStorage.getItem('whitwerx_eq')) || [];
+let editingIndex = -1;
+let currentPhoto = null;
+let currentFilter = 'all';
+let sortCol = 5;
+let sortAsc = true;
+
+function previewPhoto() {
+    const file = document.getElementById('photo').files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => { currentPhoto = e.target.result; document.getElementById('photoPreview').innerHTML = `<img src="${currentPhoto}">`; };
+    reader.readAsDataURL(file);
+}
+
+function calculateNextDue(lastCal, interval) {
+    if (!lastCal || !interval) return '';
+    const date = new Date(lastCal);
+    date.setDate(date.getDate() + parseInt(interval));
+    return date.toISOString().split('T')[0];
+}
+
+function updateStats() {
+    document.getElementById('stats').textContent = `Total Items: ${items.length}`;
+}
+
+function render() {
+    updateStats();
+    const tbody = document.querySelector('#table tbody');
+    tbody.innerHTML = '';
+    let filtered = items;
+
+    const searchTerm = document.getElementById('search').value.toLowerCase().trim();
+    if (searchTerm) filtered = filtered.filter(i => 
+        (i.id && i.id.toLowerCase().includes(searchTerm)) || 
+        (i.name && i.name.toLowerCase().includes(searchTerm))
+    );
+
+    const now = new Date();
+    if (currentFilter === 'due7') filtered = filtered.filter(i => i.calDue && new Date(i.calDue) <= new Date(now.getTime()+7*86400000));
+    else if (currentFilter === 'due30') filtered = filtered.filter(i => i.calDue && new Date(i.calDue) <= new Date(now.getTime()+30*86400000));
+    else if (currentFilter === 'due90') filtered = filtered.filter(i => i.calDue && new Date(i.calDue) <= new Date(now.getTime()+90*86400000));
+    else if (currentFilter === 'overdue') filtered = filtered.filter(i => i.calDue && new Date(i.calDue) < now);
+
+    filtered.forEach(item => {
+        if (!item.calDue && item.lastCal && item.interval) item.calDue = calculateNextDue(item.lastCal, item.interval);
+    });
+
+    filtered.sort((a, b) => {
+        let va = a[Object.keys(a)[sortCol]] || '';
+        let vb = b[Object.keys(b)[sortCol]] || '';
+        if (va < vb) return sortAsc ? -1 : 1;
+        if (va > vb) return sortAsc ? 1 : -1;
+        return 0;
+    });
+
+    filtered.forEach((item, idx) => {
+        const tr = document.createElement('tr');
+        if (item.calDue && new Date(item.calDue) < new Date()) tr.classList.add('due-soon');
+        tr.innerHTML = `
+            <td>${item.id}</td>
+            <td class="photo-cell">${item.photo ? `<img src="${item.photo}">` : '-'}</td>
+            <td>${item.name||'-'}</td>
+            <td>${item.status||'-'}</td>
+            <td>${item.lastCal||'-'}</td>
+            <td>${item.calDue||'-'}</td>
+            <td>${item.location||'-'}</td>
+            <td>${item.qty||'-'}</td>
+            <td><button onclick="editItem(${idx})">Edit</button></td>`;
+        tbody.appendChild(tr);
+    });
+}
+
+function showAll(){currentFilter='all';render();}
+function showDue7(){currentFilter='due7';render();}
+function showDue30(){currentFilter='due30';render();}
+function showDue90(){currentFilter='due90';render();}
+function showOverdue(){currentFilter='overdue';render();}
+
+function editItem(i) {
+    editingIndex = i;
+    const item = items[i];
+    document.getElementById('eqId').value = item.id; document.getElementById('eqId').readOnly = true;
+    document.getElementById('name').value = item.name || '';
+    document.getElementById('status').value = item.status || '';
+    document.getElementById('maintType').value = item.maintType || '';
+    document.getElementById('lastCal').value = item.lastCal || '';
+    document.getElementById('calDue').value = item.calDue || '';
+    document.getElementById('interval').value = item.interval || '';
+    document.getElementById('location').value = item.location || '';
+    document.getElementById('barcode').value = item.barcode || '';
+    document.getElementById('cost').value = item.cost || '';
+    document.getElementById('qty').value = item.qty || '';
+    document.getElementById('supplier').value = item.supplier || '';
+    document.getElementById('servicedBy').value = item.servicedBy || '';
+    document.getElementById('notes').value = item.notes || '';
+    currentPhoto = item.photo || null;
+    document.getElementById('photoPreview').innerHTML = item.photo ? `<img src="${item.photo}">` : '';
+}
+
+function saveItem() {
+    let id = document.getElementById('eqId').value.trim();
+    if (!id) return alert('Equipment ID required');
+    if (editingIndex === -1 && items.some(item => item.id === id)) return alert('ID already exists');
+
+    const data = {
+        id: id,
+        name: document.getElementById('name').value.trim(),
+        status: document.getElementById('status').value,
+        maintType: document.getElementById('maintType').value,
+        lastCal: document.getElementById('lastCal').value,
+        calDue: document.getElementById('calDue').value || calculateNextDue(document.getElementById('lastCal').value, document.getElementById('interval').value),
+        interval: document.getElementById('interval').value,
+        location: document.getElementById('location').value.trim(),
+        barcode: document.getElementById('barcode').value.trim(),
+        cost: document.getElementById('cost').value,
+        qty: document.getElementById('qty').value,
+        supplier: document.getElementById('supplier').value.trim(),
+        servicedBy: document.getElementById('servicedBy').value.trim(),
+        notes: document.getElementById('notes').value.trim(),
+        photo: currentPhoto
+    };
+    if (editingIndex >= 0) items[editingIndex] = data;
+    else items.push(data);
+
+    localStorage.setItem('whitwerx_eq', JSON.stringify(items));
+    render();
+    clearForm();
+}
+
+function clearForm() {
+    editingIndex = -1;
+    document.getElementById('eqId').value = ''; document.getElementById('eqId').readOnly = false;
+    ['name','status','maintType','lastCal','calDue','interval','location','barcode','cost','qty','supplier','servicedBy','notes'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('photo').value = '';
+    currentPhoto = null;
+    document.getElementById('photoPreview').innerHTML = '';
+}
+
+function exportCSV() {
+    let csv = "ID,Name,Status,Last Cal,Cal Due,Location,Qty,Notes\n";
+    items.forEach(i => csv += `"${i.id||''}","${i.name||''}","${i.status||''}","${i.lastCal||''}","${i.calDue||''}","${i.location||''}","${i.qty||''}","${(i.notes||'').replace(/"/g,'""')}"\n`);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+    a.download = 'whitwerx_inventory.csv';
+    a.click();
+}
+
+function printTable() {
+    window.print();
+}
+
+function clearAllData() {
+    if (confirm('Delete ALL data? This cannot be undone.')) {
+        items = [];
+        localStorage.removeItem('whitwerx_eq');
+        render();
+    }
+}
+
+function sortTable(col) {
+    if (sortCol === col) sortAsc = !sortAsc;
+    else { sortCol = col; sortAsc = true; }
+    render();
+}
+
+function loadResources() { alert('RESOURCES data already loaded'); render(); }
+
+render();
+</script>
+</body>
+</html>
